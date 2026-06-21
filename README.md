@@ -63,7 +63,9 @@ Remove any `unsupported-type-handling=CONVERT_TO_VARCHAR` you set as an interim 
   If your Vertica JDBC build emits a different layout, adjust `TIMESTAMP_READ_FORMATTER`.
 - **`TIMESTAMPTZ` is returned in UTC** (instant preserved), same semantics as the PostgreSQL connector.
 - **Precision** caps at microseconds (Vertica's max); columns map to `timestamp(6)`.
-- Your build is the **first real compile** — if `javac` flags the single file it names the exact line.
+- **Verified on Trino 479** — compiles against the Trino image's bundled JDK and
+  recovers `TIMESTAMP`/`TIMESTAMPTZ` in a live OpenShift deployment. On a different
+  Trino version your build is the real check; `javac` names any offending line.
 
 ## License
 Apache License 2.0. `VerticaClient.java` is derived from

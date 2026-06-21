@@ -91,8 +91,8 @@ oc -n $NS delete pod vbuild
 
 `$JAR` now holds the correct name — use it throughout Phase B.
 
-> This is the **first real compile** of the patch. If `javac` printed errors, they
-> name exact lines — fix the source (or send them over) and re-run this block.
+> This compiles with the Trino image's bundled JDK (verified working on Trino 479).
+> If `javac` ever prints errors, they name exact lines — fix the source and re-run.
 
 ### A2. Compile off-cluster (alternative)
 On any open-side JDK 23 box, run `build-jar-offcluster.sh` (see

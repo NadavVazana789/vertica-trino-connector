@@ -29,7 +29,12 @@ CP="$(printf '%s:' "$TRINO_HOME"/plugin/vertica/*.jar "$TRINO_HOME"/lib/*.jar)"
 "$JAVA_HOME/bin/javac" -encoding UTF-8 -classpath "$CP" -d "$work/classes" \
     "$work/src/io/trino/plugin/vertica/VerticaClient.java"
 
-VJAR="$(ls "$TRINO_HOME"/plugin/vertica/trino-vertica-*.jar)"
+VJAR=""
+for j in "$TRINO_HOME"/plugin/vertica/*.jar; do
+  "$JAVA_HOME/bin/jar" tf "$j" | grep -qx io/trino/plugin/vertica/VerticaClient.class && { VJAR="$j"; break; }
+done
+[ -n "$VJAR" ] || { echo "ERROR: no jar under $TRINO_HOME/plugin/vertica contains VerticaClient.class"; exit 1; }
+echo "connector jar: $(basename "$VJAR")"
 cp "$VJAR" "$HERE/trino-vertica-patched.jar"
 ( cd "$work/classes" && "$JAVA_HOME/bin/jar" uf "$HERE/trino-vertica-patched.jar" \
     io/trino/plugin/vertica/VerticaClient*.class )

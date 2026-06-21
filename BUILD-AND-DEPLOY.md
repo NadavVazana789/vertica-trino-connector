@@ -132,9 +132,12 @@ set it earlier as a workaround, remove it so the real mapping is used.)
   the exact text and adjust `TIMESTAMP_READ_FORMATTER` if needed.
 - **TIMESTAMPTZ is rendered in UTC** (instant preserved; zone shown as UTC), same
   semantics as the PostgreSQL connector.
-- **Not yet compiled here** (no JDK in the authoring environment). Import order,
-  brace balance, and SPI signatures were verified statically; the in-cluster build
-  is the first real compile. If `javac` flags anything it names the exact line —
-  send it over and it's a quick fix.
+- **Verified on Trino 479** — compiled in-cluster with the Trino image's bundled
+  JDK and confirmed recovering `TIMESTAMP`/`TIMESTAMPTZ` in a live deployment. On a
+  different Trino version your build is the real check; `javac` names any line.
+- **The connector jar may not be named `trino-vertica-479.jar`.** Some builds ship
+  it as `trino-vertica-479-services.jar` (alongside another `trino-vertica-*` jar).
+  The build steps here **detect the jar that contains
+  `io/trino/plugin/vertica/VerticaClient.class`** rather than assume a name.
 - Precision > 6 is rejected on write (Vertica can't store it).
 ```
