@@ -1,0 +1,19 @@
+# Plan B: overlay a PRE-BUILT patched connector jar onto your Trino image.
+#
+# Use this ONLY if your Trino image has no javac (i.e. it was slimmed) AND you
+# compiled the jar off-cluster with build-jar-offcluster.sh. This adds ZERO
+# tooling to OpenShift -- it just copies one jar into the plugin dir.
+#
+#   TRINO_IMAGE = your Trino 479 image (in your registry)
+#   Build context = this file + trino-vertica-patched.jar
+
+ARG TRINO_IMAGE=trinodb/trino:479
+FROM ${TRINO_IMAGE}
+USER root
+COPY trino-vertica-patched.jar /tmp/trino-vertica-patched.jar
+RUN set -eu; \
+    VJAR="$(ls /usr/lib/trino/plugin/vertica/trino-vertica-*.jar)"; \
+    cp /tmp/trino-vertica-patched.jar "$VJAR"; \
+    chmod 0644 "$VJAR"; \
+    rm -f /tmp/trino-vertica-patched.jar
+USER trino:trino

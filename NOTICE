@@ -1,0 +1,11 @@
+vertica-trino-connector
+Copyright 2026 the repository authors
+
+This product includes software developed by the Trino project
+(https://github.com/trinodb/trino), licensed under the Apache License, Version 2.0.
+
+The file VerticaClient.java.patched is a modified version of
+plugin/trino-vertica/src/main/java/io/trino/plugin/vertica/VerticaClient.java
+from Trino 479 (Apache-2.0). Modifications add Vertica TIMESTAMP and TIMESTAMPTZ
+type mappings (read and write). The original Apache-2.0 license header is retained
+in that file.

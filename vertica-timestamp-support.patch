@@ -1,0 +1,232 @@
+diff --git a/plugin/trino-vertica/src/main/java/io/trino/plugin/vertica/VerticaClient.java b/plugin/trino-vertica/src/main/java/io/trino/plugin/vertica/VerticaClient.java
+index 2b160ba..a8ec868 100644
+--- a/plugin/trino-vertica/src/main/java/io/trino/plugin/vertica/VerticaClient.java
++++ b/plugin/trino-vertica/src/main/java/io/trino/plugin/vertica/VerticaClient.java
+@@ -27,7 +27,10 @@ import io.trino.plugin.jdbc.JdbcMetadata;
+ import io.trino.plugin.jdbc.JdbcStatisticsConfig;
+ import io.trino.plugin.jdbc.JdbcTableHandle;
+ import io.trino.plugin.jdbc.JdbcTypeHandle;
++import io.trino.plugin.jdbc.LongReadFunction;
+ import io.trino.plugin.jdbc.LongWriteFunction;
++import io.trino.plugin.jdbc.ObjectReadFunction;
++import io.trino.plugin.jdbc.ObjectWriteFunction;
+ import io.trino.plugin.jdbc.PreparedQuery;
+ import io.trino.plugin.jdbc.QueryBuilder;
+ import io.trino.plugin.jdbc.WriteMapping;
+@@ -43,6 +46,9 @@ import io.trino.spi.statistics.TableStatistics;
+ import io.trino.spi.type.CharType;
+ import io.trino.spi.type.DecimalType;
+ import io.trino.spi.type.Decimals;
++import io.trino.spi.type.LongTimestampWithTimeZone;
++import io.trino.spi.type.TimestampType;
++import io.trino.spi.type.TimestampWithTimeZoneType;
+ import io.trino.spi.type.Type;
+ import io.trino.spi.type.VarbinaryType;
+ import io.trino.spi.type.VarcharType;
+@@ -51,8 +57,11 @@ import java.sql.Connection;
+ import java.sql.PreparedStatement;
+ import java.sql.ResultSet;
+ import java.sql.SQLException;
++import java.sql.Timestamp;
+ import java.sql.Types;
++import java.time.Instant;
+ import java.time.LocalDate;
++import java.time.LocalDateTime;
+ import java.time.format.DateTimeFormatter;
+ import java.time.format.DateTimeFormatterBuilder;
+ import java.time.temporal.ChronoField;
+@@ -80,9 +89,11 @@ import static io.trino.plugin.jdbc.StandardColumnMappings.charColumnMapping;
+ import static io.trino.plugin.jdbc.StandardColumnMappings.charWriteFunction;
+ import static io.trino.plugin.jdbc.StandardColumnMappings.decimalColumnMapping;
+ import static io.trino.plugin.jdbc.StandardColumnMappings.doubleWriteFunction;
++import static io.trino.plugin.jdbc.StandardColumnMappings.fromTrinoTimestamp;
+ import static io.trino.plugin.jdbc.StandardColumnMappings.longDecimalWriteFunction;
+ import static io.trino.plugin.jdbc.StandardColumnMappings.realWriteFunction;
+ import static io.trino.plugin.jdbc.StandardColumnMappings.shortDecimalWriteFunction;
++import static io.trino.plugin.jdbc.StandardColumnMappings.toTrinoTimestamp;
+ import static io.trino.plugin.jdbc.StandardColumnMappings.varbinaryColumnMapping;
+ import static io.trino.plugin.jdbc.StandardColumnMappings.varbinaryWriteFunction;
+ import static io.trino.plugin.jdbc.StandardColumnMappings.varcharColumnMapping;
+@@ -95,16 +106,28 @@ import static io.trino.spi.connector.JoinCondition.Operator.IDENTICAL;
+ import static io.trino.spi.type.BigintType.BIGINT;
+ import static io.trino.spi.type.BooleanType.BOOLEAN;
+ import static io.trino.spi.type.CharType.createCharType;
++import static io.trino.spi.type.DateTimeEncoding.packDateTimeWithZone;
++import static io.trino.spi.type.DateTimeEncoding.unpackMillisUtc;
+ import static io.trino.spi.type.DateType.DATE;
+ import static io.trino.spi.type.DecimalType.createDecimalType;
+ import static io.trino.spi.type.DoubleType.DOUBLE;
+ import static io.trino.spi.type.IntegerType.INTEGER;
+ import static io.trino.spi.type.RealType.REAL;
+ import static io.trino.spi.type.SmallintType.SMALLINT;
++import static io.trino.spi.type.TimeZoneKey.UTC_KEY;
++import static io.trino.spi.type.TimestampType.createTimestampType;
++import static io.trino.spi.type.TimestampWithTimeZoneType.createTimestampWithTimeZoneType;
++import static io.trino.spi.type.Timestamps.MILLISECONDS_PER_SECOND;
++import static io.trino.spi.type.Timestamps.NANOSECONDS_PER_MILLISECOND;
++import static io.trino.spi.type.Timestamps.PICOSECONDS_PER_NANOSECOND;
++import static io.trino.spi.type.Timestamps.round;
+ import static io.trino.spi.type.TinyintType.TINYINT;
+ import static io.trino.spi.type.VarcharType.createVarcharType;
++import static java.lang.Math.floorDiv;
++import static java.lang.Math.floorMod;
+ import static java.lang.Math.max;
+ import static java.lang.Math.min;
++import static java.lang.Math.toIntExact;
+ import static java.lang.String.format;
+ import static java.util.Locale.ENGLISH;
+ import static java.util.Objects.requireNonNull;
+@@ -118,6 +141,21 @@ public class VerticaClient
+             .appendValueReduced(ChronoField.YEAR, 4, 7, 1000)
+             .appendPattern("-MM-dd[ G]")
+             .toFormatter();
++    // Vertica's JDBC driver mishandles native temporal reads (same reason DATE is read as a string above),
++    // so timestamps are parsed from the driver's string form: "yyyy-MM-dd HH:mm:ss[.ffffff]".
++    private static final DateTimeFormatter TIMESTAMP_READ_FORMATTER = new DateTimeFormatterBuilder()
++            .appendPattern("u-MM-dd HH:mm:ss")
++            .optionalStart()
++            .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
++            .optionalEnd()
++            .toFormatter();
++    private static final DateTimeFormatter TIMESTAMP_WRITE_FORMATTER = new DateTimeFormatterBuilder()
++            .appendValueReduced(ChronoField.YEAR, 4, 7, 1000)
++            .appendPattern("-MM-dd HH:mm:ss")
++            .optionalStart()
++            .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
++            .optionalEnd()
++            .toFormatter();
+ 
+     private final boolean statisticsEnabled;
+     private final ConnectorExpressionRewriter<ParameterizedExpression> connectorExpressionRewriter;
+@@ -228,6 +266,14 @@ public class VerticaClient
+                         DATE,
+                         (resultSet, index) -> LocalDate.parse(resultSet.getString(index), DATE_READ_FORMATTER).toEpochDay(),
+                         dateWriteFunctionUsingString()));
++            case Types.TIMESTAMP:
++                // Some Vertica driver versions surface TIMESTAMPTZ as Types.TIMESTAMP with a "...Tz" type name
++                if (isTimestampWithTimeZone(typeHandle)) {
++                    return Optional.of(timestampWithTimeZoneColumnMapping(timestampPrecision(typeHandle)));
++                }
++                return Optional.of(timestampColumnMapping(timestampPrecision(typeHandle)));
++            case Types.TIMESTAMP_WITH_TIMEZONE:
++                return Optional.of(timestampWithTimeZoneColumnMapping(timestampPrecision(typeHandle)));
+         }
+ 
+         if (getUnsupportedTypeHandling(session) == CONVERT_TO_VARCHAR) {
+@@ -305,6 +351,20 @@ public class VerticaClient
+             return WriteMapping.longMapping("date", dateWriteFunctionUsingString());
+         }
+ 
++        if (type instanceof TimestampType timestampType) {
++            checkArgument(timestampType.getPrecision() <= TimestampType.MAX_SHORT_PRECISION, "Unsupported timestamp precision: %s", timestampType.getPrecision());
++            return WriteMapping.longMapping(format("timestamp(%s)", timestampType.getPrecision()), timestampWriteFunction());
++        }
++
++        if (type instanceof TimestampWithTimeZoneType timestampWithTimeZoneType) {
++            checkArgument(timestampWithTimeZoneType.getPrecision() <= TimestampType.MAX_SHORT_PRECISION, "Unsupported timestamptz precision: %s", timestampWithTimeZoneType.getPrecision());
++            String dataType = format("timestamptz(%s)", timestampWithTimeZoneType.getPrecision());
++            if (timestampWithTimeZoneType.isShort()) {
++                return WriteMapping.longMapping(dataType, shortTimestampWithTimeZoneWriteFunction());
++            }
++            return WriteMapping.objectMapping(dataType, longTimestampWithTimeZoneWriteFunction());
++        }
++
+         throw new TrinoException(NOT_SUPPORTED, "Unsupported column type: " + type.getDisplayName());
+     }
+ 
+@@ -313,6 +373,95 @@ public class VerticaClient
+         return (statement, index, day) -> statement.setString(index, DATE_WRITE_FORMATTER.format(LocalDate.ofEpochDay(day)));
+     }
+ 
++    private static int timestampPrecision(JdbcTypeHandle typeHandle)
++    {
++        // Vertica fractional-seconds precision tops out at microseconds (6)
++        return min(typeHandle.decimalDigits().orElse(TimestampType.MAX_SHORT_PRECISION), TimestampType.MAX_SHORT_PRECISION);
++    }
++
++    private static boolean isTimestampWithTimeZone(JdbcTypeHandle typeHandle)
++    {
++        return typeHandle.jdbcTypeName()
++                .map(name -> name.toLowerCase(ENGLISH))
++                .map(name -> name.contains("tz") || name.contains("with time zone") || name.contains("with timezone"))
++                .orElse(false);
++    }
++
++    private static ColumnMapping timestampColumnMapping(int precision)
++    {
++        checkArgument(precision <= TimestampType.MAX_SHORT_PRECISION, "Unsupported timestamp precision: %s", precision);
++        TimestampType timestampType = createTimestampType(precision);
++        return ColumnMapping.longMapping(
++                timestampType,
++                (resultSet, columnIndex) -> {
++                    LocalDateTime parsed = LocalDateTime.parse(resultSet.getString(columnIndex), TIMESTAMP_READ_FORMATTER);
++                    int roundedNanos = toIntExact(round(parsed.getNano(), 9 - precision));
++                    LocalDateTime rounded = parsed.withNano(0).plusNanos(roundedNanos);
++                    return toTrinoTimestamp(timestampType, rounded);
++                },
++                timestampWriteFunction(),
++                // Rounding happens inside Trino, so pushed-down predicates could disagree with the remote system
++                DISABLE_PUSHDOWN);
++    }
++
++    private static LongWriteFunction timestampWriteFunction()
++    {
++        return (statement, index, value) -> statement.setString(index, TIMESTAMP_WRITE_FORMATTER.format(fromTrinoTimestamp(value)));
++    }
++
++    private static ColumnMapping timestampWithTimeZoneColumnMapping(int precision)
++    {
++        checkArgument(precision <= TimestampType.MAX_SHORT_PRECISION, "Unsupported timestamptz precision: %s", precision);
++        TimestampWithTimeZoneType trinoType = createTimestampWithTimeZoneType(precision);
++        if (precision <= TimestampWithTimeZoneType.MAX_SHORT_PRECISION) {
++            return ColumnMapping.longMapping(
++                    trinoType,
++                    shortTimestampWithTimeZoneReadFunction(),
++                    shortTimestampWithTimeZoneWriteFunction(),
++                    DISABLE_PUSHDOWN);
++        }
++        return ColumnMapping.objectMapping(
++                trinoType,
++                longTimestampWithTimeZoneReadFunction(),
++                longTimestampWithTimeZoneWriteFunction(),
++                DISABLE_PUSHDOWN);
++    }
++
++    private static LongReadFunction shortTimestampWithTimeZoneReadFunction()
++    {
++        // Vertica TIMESTAMPTZ is an instant; getTimestamp() resolves it to a UTC point-in-time
++        return (resultSet, columnIndex) -> packDateTimeWithZone(resultSet.getTimestamp(columnIndex).getTime(), UTC_KEY);
++    }
++
++    private static LongWriteFunction shortTimestampWithTimeZoneWriteFunction()
++    {
++        return (statement, index, value) -> statement.setTimestamp(index, new Timestamp(unpackMillisUtc(value)));
++    }
++
++    private static ObjectReadFunction longTimestampWithTimeZoneReadFunction()
++    {
++        return ObjectReadFunction.of(
++                LongTimestampWithTimeZone.class,
++                (resultSet, columnIndex) -> {
++                    Timestamp timestamp = resultSet.getTimestamp(columnIndex);
++                    long epochSeconds = floorDiv(timestamp.getTime(), MILLISECONDS_PER_SECOND);
++                    long picosOfSecond = (long) timestamp.getNanos() * PICOSECONDS_PER_NANOSECOND;
++                    return LongTimestampWithTimeZone.fromEpochSecondsAndFraction(epochSeconds, picosOfSecond, UTC_KEY);
++                });
++    }
++
++    private static ObjectWriteFunction longTimestampWithTimeZoneWriteFunction()
++    {
++        return ObjectWriteFunction.of(
++                LongTimestampWithTimeZone.class,
++                (statement, index, value) -> {
++                    long epochSeconds = floorDiv(value.getEpochMillis(), MILLISECONDS_PER_SECOND);
++                    long nanosOfSecond = floorMod(value.getEpochMillis(), MILLISECONDS_PER_SECOND) * NANOSECONDS_PER_MILLISECOND
++                            + value.getPicosOfMilli() / PICOSECONDS_PER_NANOSECOND;
++                    statement.setTimestamp(index, Timestamp.from(Instant.ofEpochSecond(epochSeconds, nanosOfSecond)));
++                });
++    }
++
+     @Override
+     public void dropColumn(ConnectorSession session, JdbcTableHandle handle, JdbcColumnHandle column)
+     {
