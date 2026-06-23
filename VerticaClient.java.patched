@@ -399,9 +399,7 @@ public class VerticaClient
                     LocalDateTime rounded = parsed.withNano(0).plusNanos(roundedNanos);
                     return toTrinoTimestamp(timestampType, rounded);
                 },
-                timestampWriteFunction(),
-                // Rounding happens inside Trino, so pushed-down predicates could disagree with the remote system
-                DISABLE_PUSHDOWN);
+                timestampWriteFunction());
     }
 
     private static LongWriteFunction timestampWriteFunction()
@@ -417,14 +415,12 @@ public class VerticaClient
             return ColumnMapping.longMapping(
                     trinoType,
                     shortTimestampWithTimeZoneReadFunction(),
-                    shortTimestampWithTimeZoneWriteFunction(),
-                    DISABLE_PUSHDOWN);
+                    shortTimestampWithTimeZoneWriteFunction());
         }
         return ColumnMapping.objectMapping(
                 trinoType,
                 longTimestampWithTimeZoneReadFunction(),
-                longTimestampWithTimeZoneWriteFunction(),
-                DISABLE_PUSHDOWN);
+                longTimestampWithTimeZoneWriteFunction());
     }
 
     private static LongReadFunction shortTimestampWithTimeZoneReadFunction()

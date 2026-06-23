@@ -1,5 +1,5 @@
 diff --git a/plugin/trino-vertica/src/main/java/io/trino/plugin/vertica/VerticaClient.java b/plugin/trino-vertica/src/main/java/io/trino/plugin/vertica/VerticaClient.java
-index 2b160ba..a8ec868 100644
+index 2b160ba..d0d1db3 100644
 --- a/plugin/trino-vertica/src/main/java/io/trino/plugin/vertica/VerticaClient.java
 +++ b/plugin/trino-vertica/src/main/java/io/trino/plugin/vertica/VerticaClient.java
 @@ -27,7 +27,10 @@ import io.trino.plugin.jdbc.JdbcMetadata;
@@ -134,7 +134,7 @@ index 2b160ba..a8ec868 100644
          throw new TrinoException(NOT_SUPPORTED, "Unsupported column type: " + type.getDisplayName());
      }
  
-@@ -313,6 +373,95 @@ public class VerticaClient
+@@ -313,6 +373,91 @@ public class VerticaClient
          return (statement, index, day) -> statement.setString(index, DATE_WRITE_FORMATTER.format(LocalDate.ofEpochDay(day)));
      }
  
@@ -164,9 +164,7 @@ index 2b160ba..a8ec868 100644
 +                    LocalDateTime rounded = parsed.withNano(0).plusNanos(roundedNanos);
 +                    return toTrinoTimestamp(timestampType, rounded);
 +                },
-+                timestampWriteFunction(),
-+                // Rounding happens inside Trino, so pushed-down predicates could disagree with the remote system
-+                DISABLE_PUSHDOWN);
++                timestampWriteFunction());
 +    }
 +
 +    private static LongWriteFunction timestampWriteFunction()
@@ -182,14 +180,12 @@ index 2b160ba..a8ec868 100644
 +            return ColumnMapping.longMapping(
 +                    trinoType,
 +                    shortTimestampWithTimeZoneReadFunction(),
-+                    shortTimestampWithTimeZoneWriteFunction(),
-+                    DISABLE_PUSHDOWN);
++                    shortTimestampWithTimeZoneWriteFunction());
 +        }
 +        return ColumnMapping.objectMapping(
 +                trinoType,
 +                longTimestampWithTimeZoneReadFunction(),
-+                longTimestampWithTimeZoneWriteFunction(),
-+                DISABLE_PUSHDOWN);
++                longTimestampWithTimeZoneWriteFunction());
 +    }
 +
 +    private static LongReadFunction shortTimestampWithTimeZoneReadFunction()
